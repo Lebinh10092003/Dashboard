@@ -16,7 +16,21 @@ const SIGN_IN_PATH = "/signin-with-chatgpt";
 const SIGN_OUT_PATH = "/signout-with-chatgpt";
 const CALLBACK_PATH = "/callback";
 
+// ── Dev mode mock ─────────────────────────────────────────────────────────────
+// When LOCAL_DEV=true (set in .env.local), skip ChatGPT header check and
+// return a local admin user so the app runs fully without ChatGPT auth.
+const DEV_USER: ChatGPTUser = {
+  email: "dev@local.dev",
+  displayName: "Dev Admin",
+  fullName: "Dev Admin",
+};
+
 export async function getChatGPTUser(): Promise<ChatGPTUser | null> {
+  // Local development bypass
+  if (process.env.LOCAL_DEV === "true") {
+    return DEV_USER;
+  }
+
   const requestHeaders = await headers();
   const email = requestHeaders.get(USER_EMAIL_HEADER);
   if (!email) return null;

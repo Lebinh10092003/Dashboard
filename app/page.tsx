@@ -116,9 +116,12 @@ export default function Home() {
     connected: false,
   });
 
+  const [mounted, setMounted] = useState(false);
+
   // ── Auth check ──────────────────────────────────────────────────────────────
 
   useEffect(() => {
+    setMounted(true);
     void (async () => {
       try {
         const res = await fetch("/api/session", { cache: "no-store" });
@@ -313,9 +316,13 @@ export default function Home() {
 
   // ── Render ───────────────────────────────────────────────────────────────────
 
+  if (!mounted) {
+    return null;
+  }
+
   if (user === undefined) {
     return (
-      <div className="auth-loading">
+      <div className="auth-loading" suppressHydrationWarning>
         <span className="brand-mark" aria-hidden="true"><i /><i /><i /></span>
         <p>Đang kiểm tra phiên đăng nhập...</p>
       </div>
