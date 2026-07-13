@@ -1,136 +1,587 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Sidebar from "./components/Sidebar";
+import LoginScreen from "./components/LoginScreen";
+import Toast from "./components/Toast";
+import ConnectorModal from "./components/ConnectorModal";
+import CodeModal from "./components/CodeModal";
+import KpiCard from "./components/KpiCard";
+import TrendChart from "./components/TrendChart";
+import PostsView from "./components/PostsView";
+import SourcesView from "./components/SourcesView";
+import ReportsView from "./components/ReportsView";
+import SettingsView from "./components/SettingsView";
+import NetworkBadge from "./components/NetworkBadge";
+import Icon from "./components/Icon";
+import { formatNumber, daysAgo, startOfQuarter } from "./lib/format";
 
-type IconName = "grid" | "post" | "database" | "report" | "settings" | "refresh" | "calendar" | "users" | "comment" | "share" | "file";
+// ─── Types ────────────────────────────────────────────────────────────────────
+
 type AuthUser = { email: string; displayName: string };
-type ViewPost = { id: string; network: "facebook" | "zalo"; page: string; content: string; date: string; publishedAt: string; likes: number; comments: number; shares: number; reach: number; impressions: number; permalink: string };
-type Connector = { id: number; provider: "facebook" | "zalo"; name: string; externalId: string; apiVersion?: string; status: string; lastError?: string | null; lastSyncedAt?: string | null; syncInterval: number };
-type SyncRun = { id: number; connectorId?: number | null; startedAt: string; completedAt?: string | null; status: string; fetchedCount: number; error?: string | null };
-type Summary = { interactions: number; likes: number; comments: number; shares: number; posts: number; reach: number; impressions: number };
-type DashboardData = { posts: ViewPost[]; sources: Connector[]; history: SyncRun[]; summary: Summary };
-type SheetConfig = { endpoint: string; sheetName: string; secret: string; connected: boolean };
 
-const EMPTY_DATA: DashboardData = { posts: [], sources: [], history: [], summary: { interactions: 0, likes: 0, comments: 0, shares: 0, posts: 0, reach: 0, impressions: 0 } };
-const navItems = [["grid", "Tổng quan"], ["post", "Bài đăng"], ["database", "Kênh dữ liệu"], ["report", "Báo cáo"], ["settings", "Cài đặt"]] as const;
+type ViewPost = {
+  id: string;
+  network: "facebook" | "zalo";
+  page: string;
+  content: string;
+  date: string;
+  publishedAt: string;
+  likes: number;
+  comments: number;
+  shares: number;
+  reach: number;
+  impressions: number;
+  permalink: string;
+};
 
-const APPS_SCRIPT_CODE = `const SHEET_ID = 'DAN_ID_GOOGLE_SHEET_VAO_DAY';
-const SECRET_KEY = 'THAY_BANG_MA_BI_MAT_CUA_BAN';
+type Connector = {
+  id: number;
+  provider: "facebook" | "zalo";
+  name: string;
+  externalId: string;
+  apiVersion?: string;
+  status: string;
+  lastError?: string | null;
+  lastSyncedAt?: string | null;
+  syncInterval: number;
+};
 
-function doPost(e) {
-  try {
-    const data = JSON.parse(e.postData.contents || '{}');
-    if (data.secret !== SECRET_KEY) return json({ ok: false, error: 'Sai mã bí mật' });
-    const ss = SpreadsheetApp.openById(SHEET_ID);
-    replaceData(ss, 'Tong_quan', [
-      ['Thời gian đồng bộ','Tổng tương tác','Bình luận','Chia sẻ','Bài đăng'],
-      [data.syncedAt, data.summary.interactions, data.summary.comments, data.summary.shares, data.summary.posts]
-    ]);
-    replaceData(ss, 'Bai_dang', [
-      ['Mã bài','Nền tảng','Trang','Ngày đăng','Nội dung','Lượt thích','Bình luận','Chia sẻ','Tiếp cận','Tổng tương tác'],
-      ...data.posts.map(p => [p.id,p.network,p.page,p.date,p.content,p.likes,p.comments,p.shares,p.reach,p.likes+p.comments+p.shares])
-    ]);
-    return json({ ok: true, rows: data.posts.length });
-  } catch (err) { return json({ ok: false, error: String(err) }); }
-}
-function replaceData(ss, name, values) {
-  const sheet = ss.getSheetByName(name) || ss.insertSheet(name);
-  sheet.clearContents();
-  sheet.getRange(1,1,values.length,values[0].length).setValues(values);
-  sheet.setFrozenRows(1);
-  sheet.getRange(1,1,1,values[0].length).setFontWeight('bold').setBackground('#EAF2FF');
-  sheet.autoResizeColumns(1,values[0].length);
-}
-function json(value) { return ContentService.createTextOutput(JSON.stringify(value)).setMimeType(ContentService.MimeType.JSON); }`;
+type SyncRun = {
+  id: number;
+  connectorId?: number | null;
+  startedAt: string;
+  completedAt?: string | null;
+  status: string;
+  fetchedCount: number;
+  error?: string | null;
+};
 
-function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
-  const paths: Record<IconName, React.ReactNode> = {
-    grid: <><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></>,
-    post: <><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></>,
-    database: <><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></>,
-    report: <><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></>,
-    settings: <><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4V21a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 14H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.6v-.2h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1z"/></>,
-    refresh: <><path d="M20 6v5h-5M4 18v-5h5"/><path d="M6.1 9A7 7 0 0 1 18 6l2 5M17.9 15A7 7 0 0 1 6 18l-2-5"/></>,
-    calendar: <><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></>,
-    users: <><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></>,
-    comment: <path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/>,
-    share: <><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 10.5 6.8-4M8.6 13.5l6.8 4"/></>,
-    file: <><path d="M6 2h9l5 5v15H6z"/><path d="M14 2v6h6M9 13h6M9 17h6"/></>,
-  };
-  return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>;
-}
+type Summary = {
+  interactions: number;
+  likes: number;
+  comments: number;
+  shares: number;
+  posts: number;
+  reach: number;
+  impressions: number;
+};
 
-function formatNumber(value: number) { return String(Math.round(value || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, "."); }
-function formatDate(value?: string | null) { if (!value) return "Chưa đồng bộ"; return new Date(value).toLocaleString("vi-VN", { dateStyle: "short", timeStyle: "short" }); }
-function initials(name: string) { return name.split(/\s+/).map((item) => item[0]).slice(-2).join("").toUpperCase(); }
+type DashboardData = {
+  posts: ViewPost[];
+  sources: Connector[];
+  history: SyncRun[];
+  summary: Summary;
+};
 
-function LoginScreen() {
-  return <main className="login-shell"><section className="login-card"><div className="login-brand"><span className="brand-mark"><i/><i/><i/></span><span>Fermat Social</span></div><span className="login-kicker">QUẢN TRỊ TRUYỀN THÔNG</span><h1>Đăng nhập để quản lý dữ liệu mạng xã hội</h1><p>Kết nối nhiều Facebook Page và Zalo OA, lưu lịch sử đồng bộ, phân tích tương tác và xuất báo cáo sang Google Sheets.</p><a className="chatgpt-login" href="/signin-with-chatgpt?return_to=%2F"><span>✦</span>Đăng nhập với ChatGPT</a><div className="login-security"><span>✓</span><p><strong>Dữ liệu được bảo vệ</strong><br/>Access Token được mã hóa trên máy chủ và không xuất hiện trong mã nguồn.</p></div></section><aside className="login-preview"><div className="preview-orb one"/><div className="preview-orb two"/><article><span>Đồng bộ đa kênh</span><strong>Facebook + Zalo OA</strong><div className="preview-bars"><i/><i/><i/><i/><i/></div></article><article><span>Báo cáo tập trung</span><strong>Dữ liệu theo thời gian thực</strong><div className="preview-metrics"><b>128K</b><b>9.2K</b><b>4.6K</b></div></article></aside></main>;
-}
+type SheetConfig = {
+  endpoint: string;
+  sheetName: string;
+  secret: string;
+  connected: boolean;
+};
 
-function TrendChart({ posts }: { posts: ViewPost[] }) {
-  const points = useMemo(() => {
-    const grouped = new Map<string, { fb: number; zalo: number }>();
-    for (const post of posts) { const key = post.date.slice(0, 5); const item = grouped.get(key) || { fb: 0, zalo: 0 }; item[post.network === "facebook" ? "fb" : "zalo"] += post.likes + post.comments + post.shares; grouped.set(key, item); }
-    const rows = Array.from(grouped.entries()).slice(-13).map(([d, values]) => ({ d, ...values }));
-    return rows.length ? rows : [{ d: "--", fb: 0, zalo: 0 }];
-  }, [posts]);
-  const width = 760, height = 210, max = Math.max(10, ...points.flatMap((item) => [item.fb, item.zalo]));
-  const x = (i: number) => 34 + i * ((width - 60) / Math.max(1, points.length - 1));
-  const y = (v: number) => height - 25 - (v / max) * (height - 55);
-  return <div className="chart-wrap"><svg className="trend-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Xu hướng tương tác Facebook và Zalo OA">{[0,.25,.5,.75,1].map((ratio) => <line key={ratio} x1="30" y1={y(max*ratio)} x2={width-20} y2={y(max*ratio)} className="grid-line"/>)}<polyline points={points.map((item,i)=>`${x(i)},${y(item.fb)}`).join(" ")} className="line facebook-line"/><polyline points={points.map((item,i)=>`${x(i)},${y(item.zalo)}`).join(" ")} className="line zalo-line"/>{points.map((item,i)=><g key={`${item.d}-${i}`}><circle cx={x(i)} cy={y(item.fb)} r="3.5" className="dot fb-dot"/><circle cx={x(i)} cy={y(item.zalo)} r="3.5" className="dot zalo-dot"/><text x={x(i)} y={height-4} textAnchor="middle" className="axis-label date-label">{item.d}</text></g>)}</svg></div>;
-}
+// ─── Constants ────────────────────────────────────────────────────────────────
 
-function NetworkBadge({ network }: { network: string }) { return <span className={`network-badge ${network}`}>{network === "facebook" ? "Facebook" : "Zalo OA"}</span>; }
+const EMPTY_DATA: DashboardData = {
+  posts: [],
+  sources: [],
+  history: [],
+  summary: { interactions: 0, likes: 0, comments: 0, shares: 0, posts: 0, reach: 0, impressions: 0 },
+};
 
-function PostsView({ posts }: { posts: ViewPost[] }) {
-  const [query, setQuery] = useState(""); const [network, setNetwork] = useState("all"); const [sort, setSort] = useState("interaction");
-  const filtered = useMemo(() => [...posts].filter((post)=>(network==="all"||post.network===network)&&`${post.page} ${post.content}`.toLowerCase().includes(query.toLowerCase())).sort((a,b)=>sort==="newest"?b.publishedAt.localeCompare(a.publishedAt):(b.likes+b.comments+b.shares)-(a.likes+a.comments+a.shares)),[posts,query,network,sort]);
-  return <section className="workspace-view"><div className="view-summary"><div><h2>Hiệu quả bài đăng</h2><p>Dữ liệu thật được thu thập từ các API đã kết nối.</p></div><div className="mini-stat"><span>Bài đang hiển thị</span><strong>{filtered.length}</strong></div></div><div className="filter-bar"><label className="search-box"><span>⌕</span><input value={query} onChange={(event)=>setQuery(event.target.value)} placeholder="Tìm theo nội dung hoặc tên trang..." aria-label="Tìm kiếm bài đăng"/></label><select value={network} onChange={(event)=>setNetwork(event.target.value)} aria-label="Lọc nền tảng"><option value="all">Tất cả nền tảng</option><option value="facebook">Facebook</option><option value="zalo">Zalo OA</option></select><select value={sort} onChange={(event)=>setSort(event.target.value)} aria-label="Sắp xếp"><option value="interaction">Tương tác cao nhất</option><option value="newest">Mới nhất</option></select></div><div className="panel data-table-panel"><div className="table-wrap"><table className="detail-table"><thead><tr><th>Mã</th><th>Kênh / Ngày đăng</th><th>Nội dung</th><th>Tiếp cận</th><th>Thích</th><th>Bình luận</th><th>Chia sẻ</th><th>Tổng</th></tr></thead><tbody>{filtered.map((post)=><tr key={`${post.network}-${post.id}`}><td><code>{post.id.slice(0,16)}</code></td><td><div className="channel-date"><NetworkBadge network={post.network}/><strong>{post.page}</strong><small>{post.date}</small></div></td><td><p className="detail-copy">{post.permalink?<a href={post.permalink} target="_blank" rel="noreferrer">{post.content}</a>:post.content}</p></td><td>{formatNumber(post.reach)}</td><td>{formatNumber(post.likes)}</td><td>{formatNumber(post.comments)}</td><td>{formatNumber(post.shares)}</td><td><strong className="total-cell">{formatNumber(post.likes+post.comments+post.shares)}</strong></td></tr>)}</tbody></table></div>{!filtered.length&&<div className="empty-state"><strong>Chưa có bài đăng</strong><br/>Hãy thêm kênh dữ liệu và bấm Đồng bộ dữ liệu.</div>}</div></section>;
-}
+const DATE_RANGES: Record<string, { from?: string; to?: string }> = {
+  "Toàn bộ dữ liệu": {},
+  "7 ngày gần nhất": { from: daysAgo(7) },
+  "30 ngày gần nhất": { from: daysAgo(30) },
+  "Quý hiện tại": { from: startOfQuarter() },
+};
 
-function SourcesView({ sources, history, onAdd, onSync, onDelete }: { sources: Connector[]; history: SyncRun[]; onAdd:()=>void; onSync:(id:number)=>void; onDelete:(id:number)=>void }) {
-  return <section className="workspace-view"><div className="view-summary"><div><h2>Kênh dữ liệu</h2><p>Access Token được mã hóa trước khi lưu vào cơ sở dữ liệu.</p></div><button className="sync-btn compact" onClick={onAdd}>＋ Thêm kênh dữ liệu</button></div><div className="connection-note success-note"><span>✓</span><div><strong>Sẵn sàng kết nối API thật.</strong><p>Facebook hỗ trợ lượt thích, bình luận, chia sẻ, tiếp cận khi token có đủ quyền. Zalo OA lấy bài viết và các chỉ số được Official Account API trả về.</p></div></div>{sources.length?<div className="source-grid">{sources.map((source)=><article className="source-card" key={source.id}><div className="source-card-head"><i className={`network-logo ${source.provider}`}>{source.provider==="facebook"?"f":"Z"}</i><div><NetworkBadge network={source.provider}/><h3>{source.name}</h3><p>ID: {source.externalId}</p></div><span className={`demo-chip state-${source.status}`}>{source.status==="connected"?"Đã kết nối":"Có lỗi"}</span></div><div className="source-metrics"><div><span>Chu kỳ</span><strong>{source.syncInterval} phút</strong></div><div><span>Đồng bộ gần nhất</span><strong>{formatDate(source.lastSyncedAt)}</strong></div></div>{source.lastError&&<p className="source-error">{source.lastError}</p>}<div className="source-actions"><button onClick={()=>onDelete(source.id)}>Xóa</button><button onClick={()=>onSync(source.id)}>Đồng bộ ngay →</button></div></article>)}</div>:<div className="panel empty-connectors"><div className="placeholder-icon"><Icon name="database" size={28}/></div><h3>Chưa có nguồn dữ liệu</h3><p>Thêm Facebook Page hoặc Zalo OA để bắt đầu lấy số liệu thật.</p><button className="sync-btn compact" onClick={onAdd}>Thêm kết nối đầu tiên</button></div>}<article className="panel sync-history"><div className="panel-head"><div><h2>Lịch sử đồng bộ</h2><p>12 lần chạy gần nhất</p></div></div><div className="history-list">{history.length?history.map((run)=><div key={run.id}><span className={`history-dot ${run.status}`}/><p><strong>{run.status==="success"?"Đồng bộ thành công":run.status==="running"?"Đang chạy":"Đồng bộ lỗi"}</strong><small>{formatDate(run.completedAt||run.startedAt)} · {run.fetchedCount} bài</small>{run.error&&<em>{run.error}</em>}</p></div>):<p className="empty-history">Chưa có lần đồng bộ nào.</p>}</div></article></section>;
-}
-
-function ReportsView({ posts, summary, onPush }: { posts: ViewPost[]; summary: Summary; onPush:()=>void }) {
-  const rows = useMemo(()=>Array.from(posts.reduce((map,post)=>{const item=map.get(post.page)||{name:post.page,network:post.network,posts:0,reach:0,interaction:0};item.posts++;item.reach+=post.reach;item.interaction+=post.likes+post.comments+post.shares;map.set(post.page,item);return map;},new Map<string,{name:string;network:string;posts:number;reach:number;interaction:number}>()).values()),[posts]);
-  function exportCsv(){const header="Kênh,Nền tảng,Số bài,Tiếp cận,Tương tác\n";const csv=header+rows.map((row)=>[row.name,row.network,row.posts,row.reach,row.interaction].join(",")).join("\n");const blob=new Blob(["\ufeff"+csv],{type:"text/csv;charset=utf-8"});const url=URL.createObjectURL(blob);const anchor=document.createElement("a");anchor.href=url;anchor.download="bao-cao-tuong-tac.csv";anchor.click();URL.revokeObjectURL(url);}
-  const best=[...rows].sort((a,b)=>b.interaction-a.interaction)[0];
-  return <section className="workspace-view"><div className="view-summary"><div><h2>Báo cáo theo kênh</h2><p>So sánh số liệu thật giữa các Facebook Page và Zalo OA.</p></div><div className="view-actions"><button className="primary-outline" onClick={exportCsv}>↓ Tải CSV</button><button className="sync-btn compact" onClick={onPush}>Đẩy sang Google Sheets</button></div></div><div className="report-kpis"><article><span>Kênh hiệu quả nhất</span><strong>{best?.name||"Chưa có dữ liệu"}</strong><p>{formatNumber(best?.interaction||0)} tương tác</p></article><article><span>Tổng tiếp cận</span><strong>{formatNumber(summary.reach)}</strong><p>Trên {rows.length} kênh</p></article><article><span>Tổng bài đã lưu</span><strong>{formatNumber(summary.posts)}</strong><p>Dữ liệu lịch sử</p></article></div><div className="panel report-table"><div className="panel-head"><div><h2>Bảng tổng hợp</h2><p>Cập nhật từ dữ liệu API gần nhất</p></div></div><div className="table-wrap"><table className="detail-table"><thead><tr><th>Kênh</th><th>Nền tảng</th><th>Số bài</th><th>Tiếp cận</th><th>Tương tác</th></tr></thead><tbody>{rows.map((row)=><tr key={row.name}><td><strong>{row.name}</strong></td><td><NetworkBadge network={row.network}/></td><td>{row.posts}</td><td>{formatNumber(row.reach)}</td><td><strong>{formatNumber(row.interaction)}</strong></td></tr>)}</tbody></table></div>{!rows.length&&<div className="empty-state">Chưa có dữ liệu để lập báo cáo.</div>}</div></section>;
-}
-
-function SettingsView({ config, setConfig, onSave, onTest, onShowCode, testing, user }: { config:SheetConfig; setConfig:(value:SheetConfig)=>void; onSave:()=>void; onTest:()=>void; onShowCode:()=>void; testing:boolean; user:AuthUser }) {
-  return <section className="workspace-view settings-view"><div className="view-summary"><div><h2>Cài đặt hệ thống</h2><p>Google Sheets, tài khoản và thông tin bảo mật.</p></div><span className={`connection-pill ${config.connected?"ready":""}`}><i/>{config.connected?"Google Sheets đã kết nối":"Google Sheets chưa kết nối"}</span></div><div className="settings-layout"><article className="panel settings-card"><div className="settings-title"><span className="sheet-logo">▦</span><div><h3>Kết nối Google Sheets</h3><p>URL và mã bí mật được lưu trên máy chủ, mã bí mật được mã hóa.</p></div></div><div className="setup-steps"><span>1</span><p>Mở Google Sheet → Tiện ích mở rộng → Apps Script.</p><span>2</span><p>Dán đoạn mã, thay Sheet ID và mã bí mật.</p><span>3</span><p>Triển khai Web app rồi nhập URL và mã bí mật bên dưới.</p></div><button className="code-button" onClick={onShowCode}>‹/› Xem và sao chép mã Apps Script</button><div className="form-grid"><label><span>URL Web app của Apps Script</span><input value={config.endpoint} onChange={(event)=>setConfig({...config,endpoint:event.target.value})} placeholder="https://script.google.com/macros/s/.../exec"/></label><label><span>Tên bảng báo cáo</span><input value={config.sheetName} onChange={(event)=>setConfig({...config,sheetName:event.target.value})} placeholder="Dashboard MXH"/></label><label><span>Mã bí mật {config.connected&&"(để trống nếu không đổi)"}</span><input type="password" value={config.secret} onChange={(event)=>setConfig({...config,secret:event.target.value})} placeholder="Trùng với SECRET_KEY trong Apps Script"/></label></div><div className="form-actions"><button className="primary-outline" onClick={onTest} disabled={testing}>{testing?"Đang kiểm tra...":"Lưu và kiểm tra"}</button><button className="sync-btn compact" onClick={onSave} disabled={testing}>Lưu cấu hình</button></div></article><aside className="settings-side"><article className="panel account-card"><div className="avatar large">{initials(user.displayName)}</div><h3>{user.displayName}</h3><p>{user.email}</p><span>Quản trị viên</span><a href="/signout-with-chatgpt?return_to=%2F">Đăng xuất</a></article><article className="panel security-card"><span>✓</span><h3>Bảo mật đang bật</h3><ul><li>Đăng nhập bằng ChatGPT</li><li>Token mã hóa AES-GCM</li><li>Dữ liệu tách riêng theo tài khoản</li><li>API kiểm tra quyền phía máy chủ</li></ul></article></aside></div></section>;
-}
-
-function ConnectorModal({ onClose, onSaved }: { onClose:()=>void; onSaved:()=>void }) {
-  const [form,setForm]=useState({provider:"facebook" as "facebook"|"zalo",name:"",externalId:"",accessToken:"",apiVersion:"v25.0",syncInterval:60}); const [busy,setBusy]=useState(false); const [message,setMessage]=useState("");
-  async function submit(testOnly:boolean){setBusy(true);setMessage("");try{const response=await fetch("/api/connectors",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...form,testOnly})});const result=await response.json() as {ok?:boolean;error?:string};if(!response.ok||!result.ok)throw new Error(result.error||"Không kết nối được");if(testOnly)setMessage("Kết nối API hợp lệ.");else onSaved();}catch(error){setMessage(error instanceof Error?error.message:"Có lỗi xảy ra");}finally{setBusy(false);}}
-  return <div className="modal-backdrop" onMouseDown={(event)=>{if(event.target===event.currentTarget)onClose()}}><div className="connector-modal" role="dialog" aria-modal="true" aria-label="Thêm kênh dữ liệu"><div className="modal-head"><div><h2>Thêm kênh dữ liệu</h2><p>Token được gửi trực tiếp tới máy chủ và mã hóa trước khi lưu.</p></div><button onClick={onClose} aria-label="Đóng">×</button></div><div className="connector-form"><label><span>Nền tảng</span><select value={form.provider} onChange={(event)=>setForm({...form,provider:event.target.value as "facebook"|"zalo",apiVersion:event.target.value==="facebook"?"v25.0":"v2.0"})}><option value="facebook">Facebook Page</option><option value="zalo">Zalo Official Account</option></select></label><label><span>Tên hiển thị</span><input value={form.name} onChange={(event)=>setForm({...form,name:event.target.value})} placeholder="Ví dụ: FermatTech"/></label><label><span>{form.provider==="facebook"?"Facebook Page ID":"Zalo OA ID"}</span><input value={form.externalId} onChange={(event)=>setForm({...form,externalId:event.target.value})} placeholder="Nhập ID của Page/OA"/></label>{form.provider==="facebook"&&<label><span>Graph API version</span><input value={form.apiVersion} onChange={(event)=>setForm({...form,apiVersion:event.target.value})}/></label>}<label className="full"><span>Access Token</span><input type="password" value={form.accessToken} onChange={(event)=>setForm({...form,accessToken:event.target.value})} placeholder="Token phải có quyền đọc bài viết và chỉ số"/><small>Không lưu trong trình duyệt. Sau khi gửi, token được mã hóa AES-GCM.</small></label><label><span>Chu kỳ đồng bộ khi dashboard đang mở</span><select value={form.syncInterval} onChange={(event)=>setForm({...form,syncInterval:Number(event.target.value)})}><option value={15}>15 phút</option><option value={30}>30 phút</option><option value={60}>60 phút</option><option value={360}>6 giờ</option></select></label>{message&&<p className={`connector-message ${message.includes("hợp lệ")?"ok":""}`}>{message}</p>}</div><div className="modal-footer"><button className="primary-outline" onClick={()=>void submit(true)} disabled={busy}>Kiểm tra kết nối</button><button className="sync-btn compact" onClick={()=>void submit(false)} disabled={busy}>{busy?"Đang xử lý...":"Lưu và kết nối"}</button></div></div></div>;
-}
-
-function CodeModal({ onClose, onToast }: { onClose:()=>void; onToast:(message:string)=>void }) { async function copy(){await navigator.clipboard.writeText(APPS_SCRIPT_CODE);onToast("Đã sao chép mã Apps Script");} return <div className="modal-backdrop" onMouseDown={(event)=>{if(event.target===event.currentTarget)onClose()}}><div className="code-modal" role="dialog" aria-modal="true" aria-label="Mã Google Apps Script"><div className="modal-head"><div><h2>Mã kết nối Google Sheets</h2><p>Thay SHEET_ID và SECRET_KEY trước khi triển khai.</p></div><button onClick={onClose} aria-label="Đóng">×</button></div><pre><code>{APPS_SCRIPT_CODE}</code></pre><div className="modal-footer"><button className="primary-outline" onClick={onClose}>Đóng</button><button className="sync-btn compact" onClick={()=>void copy()}>Sao chép mã</button></div></div></div>; }
+// ─── Component ────────────────────────────────────────────────────────────────
 
 export default function Home() {
-  const [user,setUser]=useState<AuthUser|null|undefined>(undefined); const [data,setData]=useState<DashboardData>(EMPTY_DATA); const [active,setActive]=useState("Tổng quan"); const [range,setRange]=useState("Toàn bộ dữ liệu"); const [syncing,setSyncing]=useState(false); const [toast,setToast]=useState(""); const [showConnector,setShowConnector]=useState(false); const [showCode,setShowCode]=useState(false); const [testing,setTesting]=useState(false); const [sheetConfig,setSheetConfig]=useState<SheetConfig>({endpoint:"",sheetName:"Dashboard MXH",secret:"",connected:false});
+  const [user, setUser] = useState<AuthUser | null | undefined>(undefined);
+  const [data, setData] = useState<DashboardData>(EMPTY_DATA);
+  const [active, setActive] = useState("Tổng quan");
+  const [range, setRange] = useState("Toàn bộ dữ liệu");
+  const [syncing, setSyncing] = useState(false);
+  const [toast, setToast] = useState("");
+  const [showConnector, setShowConnector] = useState(false);
+  const [showCode, setShowCode] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [sheetConfig, setSheetConfig] = useState<SheetConfig>({
+    endpoint: "",
+    sheetName: "Dashboard MXH",
+    secret: "",
+    connected: false,
+  });
 
-  useEffect(()=>{void (async()=>{try{const response=await fetch("/api/session",{cache:"no-store"});const result=await response.json() as {authenticated:boolean;user?:AuthUser};setUser(result.authenticated&&result.user?result.user:null);}catch{setUser(null);}})();},[]);
-  useEffect(()=>{if(user)void loadData();},[user]);
-  // The timer is recreated when the number of active connectors changes.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(()=>{if(!user||!data.sources.length)return;const minutes=Math.max(15,Math.min(...data.sources.map((source)=>source.syncInterval||60)));const timer=window.setInterval(()=>void syncAll(true),minutes*60_000);return()=>window.clearInterval(timer);},[user,data.sources.length]);
+  // ── Auth check ──────────────────────────────────────────────────────────────
 
-  function notify(message:string){setToast(message);window.setTimeout(()=>setToast(""),4200);}
-  async function loadData(){const [dashboardResponse,sheetResponse]=await Promise.all([fetch("/api/dashboard",{cache:"no-store"}),fetch("/api/sheets",{cache:"no-store"})]);if(dashboardResponse.status===401){setUser(null);return;}const dashboard=await dashboardResponse.json() as {ok?:boolean;posts?:Array<Record<string,unknown>>;sources?:Connector[];history?:SyncRun[];summary?:Summary};if(dashboard.ok){const mapped=(dashboard.posts||[]).map((post)=>({id:String(post.providerPostId),network:post.provider as "facebook"|"zalo",page:String(post.channelName),content:String(post.message||""),date:new Date(String(post.publishedAt)).toLocaleDateString("vi-VN"),publishedAt:String(post.publishedAt),likes:Number(post.likes||0),comments:Number(post.comments||0),shares:Number(post.shares||0),reach:Number(post.reach||0),impressions:Number(post.impressions||0),permalink:String(post.permalink||"")}));setData({posts:mapped,sources:dashboard.sources||[],history:dashboard.history||[],summary:dashboard.summary||EMPTY_DATA.summary});}if(sheetResponse.ok){const sheet=await sheetResponse.json() as {config?:{endpoint:string;sheetName:string}|null};if(sheet.config)setSheetConfig({endpoint:sheet.config.endpoint,sheetName:sheet.config.sheetName,secret:"",connected:true});}}
-  async function syncAll(silent=false,connectorId?:number){if(!data.sources.length){setActive("Kênh dữ liệu");setShowConnector(true);notify("Hãy thêm kênh dữ liệu trước");return;}setSyncing(true);try{const response=await fetch("/api/sync",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({connectorId})});const result=await response.json() as {ok?:boolean;partial?:boolean;fetchedTotal?:number;error?:string};if(!response.ok&&!result.partial)throw new Error(result.error||"Đồng bộ thất bại");await loadData();if(!silent)notify(result.partial?"Một số kênh đồng bộ lỗi. Xem chi tiết tại Kênh dữ liệu.":`Đã cập nhật ${result.fetchedTotal||0} bài đăng`);}catch(error){if(!silent)notify(error instanceof Error?error.message:"Đồng bộ thất bại");}finally{setSyncing(false);}}
-  async function deleteConnector(id:number){if(!window.confirm("Xóa kết nối và dữ liệu đã lấy từ kênh này?"))return;const response=await fetch(`/api/connectors?id=${id}`,{method:"DELETE"});const result=await response.json() as {ok?:boolean;error?:string};if(!response.ok)notify(result.error||"Không xóa được kết nối");else{notify("Đã xóa kết nối");await loadData();}}
-  async function saveSheet(action:"save"|"test"){setTesting(true);try{const response=await fetch("/api/sheets",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,endpoint:sheetConfig.endpoint,sheetName:sheetConfig.sheetName,secret:sheetConfig.secret})});const result=await response.json() as {ok?:boolean;error?:string;rows?:number};if(!response.ok||!result.ok)throw new Error(result.error||"Không lưu được cấu hình");setSheetConfig({...sheetConfig,secret:"",connected:true});notify(action==="test"?`Kết nối thành công, đã gửi ${result.rows||0} dòng dữ liệu`:"Đã lưu cấu hình Google Sheets an toàn");}catch(error){notify(error instanceof Error?error.message:"Kết nối thất bại");}finally{setTesting(false);}}
-  async function pushSheets(){setTesting(true);try{const response=await fetch("/api/sheets",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"push"})});const result=await response.json() as {ok?:boolean;error?:string;rows?:number};if(!response.ok||!result.ok)throw new Error(result.error||"Không gửi được dữ liệu");notify(`Đã đẩy ${result.rows||0} bài sang Google Sheets`);}catch(error){setActive("Cài đặt");notify(error instanceof Error?error.message:"Chưa cấu hình Google Sheets");}finally{setTesting(false);}}
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await fetch("/api/session", { cache: "no-store" });
+        const json = (await res.json()) as { authenticated: boolean; user?: AuthUser };
+        setUser(json.authenticated && json.user ? json.user : null);
+      } catch {
+        setUser(null);
+      }
+    })();
+  }, []);
 
-  if(user===undefined)return <div className="auth-loading"><span className="brand-mark"><i/><i/><i/></span><p>Đang kiểm tra phiên đăng nhập...</p></div>;
-  if(user===null)return <LoginScreen/>;
-  const facebookInteractions=data.posts.filter((post)=>post.network==="facebook").reduce((sum,post)=>sum+post.likes+post.comments+post.shares,0);const zaloInteractions=data.summary.interactions-facebookInteractions;const facebookPercent=data.summary.interactions?Math.round(facebookInteractions/data.summary.interactions*100):0;
+  // ── Load data when user changes ──────────────────────────────────────────────
 
-  return <div className="app-shell"><aside className="sidebar"><div className="brand"><span className="brand-mark"><i/><i/><i/></span><span>Fermat Social</span></div><nav aria-label="Điều hướng chính">{navItems.map(([icon,label])=><button key={label} className={`nav-item ${active===label?"active":""}`} onClick={()=>setActive(label)}><Icon name={icon}/><span>{label}</span></button>)}</nav><div className="source-summary"><div className="source-head"><span>Nguồn dữ liệu</span><strong>{data.sources.filter((source)=>source.status==="connected").length}/{data.sources.length}</strong></div><p><i className={`status-dot ${data.sources.some((source)=>source.status==="error")?"has-error":""}`}/>{data.sources.length?"Hệ thống đã cấu hình":"Chưa có kết nối"}</p><small>{data.sources[0]?.lastSyncedAt?`Cập nhật: ${formatDate(data.sources[0].lastSyncedAt)}`:"Hãy thêm Page/OA"}</small></div><div className="profile"><div className="avatar">{initials(user.displayName)}</div><div><strong>{user.displayName}</strong><span>Quản trị viên</span></div><a href="/signout-with-chatgpt?return_to=%2F" aria-label="Đăng xuất">↪</a></div></aside><main className="main-content"><header className="topbar"><div><p className="eyebrow">BÁO CÁO TRUYỀN THÔNG</p><h1>{active==="Tổng quan"?"Tổng quan tương tác":active}</h1></div><div className="header-actions"><label className="date-filter"><Icon name="calendar"/><select value={range} onChange={(event)=>setRange(event.target.value)} aria-label="Chọn khoảng thời gian"><option>Toàn bộ dữ liệu</option><option>7 ngày gần nhất</option><option>30 ngày gần nhất</option><option>Quý hiện tại</option></select></label><button className="sync-btn" onClick={()=>void syncAll(false)} disabled={syncing}><span className={syncing?"spinning":""}><Icon name="refresh"/></span>{syncing?"Đang đồng bộ...":"Đồng bộ dữ liệu"}</button></div></header>{active==="Bài đăng"?<PostsView posts={data.posts}/>:active==="Kênh dữ liệu"?<SourcesView sources={data.sources} history={data.history} onAdd={()=>setShowConnector(true)} onSync={(id)=>void syncAll(false,id)} onDelete={(id)=>void deleteConnector(id)}/>:active==="Báo cáo"?<ReportsView posts={data.posts} summary={data.summary} onPush={()=>void pushSheets()}/>:active==="Cài đặt"?<SettingsView config={sheetConfig} setConfig={setSheetConfig} onSave={()=>void saveSheet("save")} onTest={()=>void saveSheet("test")} onShowCode={()=>setShowCode(true)} testing={testing} user={user}/>:<><section className="kpi-grid">{[{label:"Tổng tương tác",value:data.summary.interactions,icon:"users" as IconName,tone:"blue"},{label:"Bình luận",value:data.summary.comments,icon:"comment" as IconName,tone:"cyan"},{label:"Chia sẻ",value:data.summary.shares,icon:"share" as IconName,tone:"green"},{label:"Bài đăng",value:data.summary.posts,icon:"file" as IconName,tone:"purple"}].map((kpi)=><article className="kpi-card" key={kpi.label}><div className={`metric-icon ${kpi.tone}`}><Icon name={kpi.icon}/></div><div className="metric-copy"><span>{kpi.label}</span><strong>{formatNumber(kpi.value)}</strong><p><b>● Dữ liệu API</b><em>đã lưu trên hệ thống</em></p></div></article>)}</section><section className="analytics-grid"><article className="panel chart-panel"><div className="panel-head"><div><h2>Xu hướng tương tác</h2><p>Tổng lượt thích, bình luận và chia sẻ theo ngày</p></div><div className="legend"><span><i className="legend-fb"/>Facebook</span><span><i className="legend-zalo"/>Zalo OA</span></div></div><TrendChart posts={data.posts}/></article><article className="panel channel-panel"><div className="panel-head"><div><h2>Phân bổ theo kênh</h2><p>Tỷ trọng tổng tương tác</p></div></div><div className="donut-row"><div className="donut live-donut" style={{background:`conic-gradient(var(--blue) 0 ${facebookPercent}%,var(--cyan) ${facebookPercent}% 100%)`}}><div><strong>{formatNumber(data.summary.interactions)}</strong><span>Tổng tương tác</span></div></div><div className="channel-legend"><div><i className="fb-bg"/><span><b>Facebook</b><strong>{facebookPercent}%</strong><small>{formatNumber(facebookInteractions)} tương tác</small></span></div><div><i className="zalo-bg"/><span><b>Zalo OA</b><strong>{100-facebookPercent}%</strong><small>{formatNumber(zaloInteractions)} tương tác</small></span></div></div></div><div className="insight"><span>↗</span><p><strong>{data.sources.length?`${data.sources.length} kênh đang được quản lý`:"Chưa có dữ liệu"}</strong><br/>{data.sources.length?`Tổng tiếp cận ${formatNumber(data.summary.reach)}.`:"Kết nối Facebook Page hoặc Zalo OA để bắt đầu."}</p></div></article></section><section className="panel posts-panel"><div className="panel-head"><div><h2>Top bài đăng</h2><p>Các nội dung có hiệu quả tốt nhất</p></div><button className="text-btn" onClick={()=>setActive("Bài đăng")}>Xem tất cả →</button></div><div className="table-wrap"><table><thead><tr><th>Kênh</th><th>Nội dung bài đăng</th><th>Lượt thích</th><th>Bình luận</th><th>Chia sẻ</th><th>Tổng tương tác</th></tr></thead><tbody>{[...data.posts].sort((a,b)=>(b.likes+b.comments+b.shares)-(a.likes+a.comments+a.shares)).slice(0,5).map((post)=><tr key={`${post.network}-${post.id}`}><td><div className="page-cell"><i className={`network-logo ${post.network}`}>{post.network==="facebook"?"f":"Z"}</i><span><strong>{post.page}</strong><small>{post.network==="facebook"?"Facebook Page":"Zalo OA"}</small></span></div></td><td><p className="post-copy">{post.content}</p></td><td>{formatNumber(post.likes)}</td><td>{formatNumber(post.comments)}</td><td>{formatNumber(post.shares)}</td><td><strong>{formatNumber(post.likes+post.comments+post.shares)}</strong></td></tr>)}</tbody></table></div>{!data.posts.length&&<div className="empty-state"><strong>Chưa có dữ liệu thực tế.</strong><br/><button className="text-btn" onClick={()=>{setActive("Kênh dữ liệu");setShowConnector(true)}}>Thêm kết nối API đầu tiên →</button></div>}</section></>}</main>{toast&&<div className="toast" role="status"><span>✓</span>{toast}</div>}{showConnector&&<ConnectorModal onClose={()=>setShowConnector(false)} onSaved={()=>{setShowConnector(false);notify("Đã kết nối nguồn dữ liệu");void loadData();}}/>}{showCode&&<CodeModal onClose={()=>setShowCode(false)} onToast={notify}/>}</div>;
+  useEffect(() => {
+    if (user) void loadData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user]);
+
+  // ── Reload when date range changes ──────────────────────────────────────────
+
+  useEffect(() => {
+    if (user) void loadData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [range]);
+
+  // ── Auto-sync timer ──────────────────────────────────────────────────────────
+
+  useEffect(() => {
+    if (!user || !data.sources.length) return;
+    const minutes = Math.max(15, Math.min(...data.sources.map((s) => s.syncInterval ?? 60)));
+    const timer = window.setInterval(() => void syncAll(true), minutes * 60_000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, data.sources.length]);
+
+  // ── Helpers ─────────────────────────────────────────────────────────────────
+
+  function notify(message: string) {
+    setToast(message);
+  }
+
+  async function loadData() {
+    const { from, to } = DATE_RANGES[range] ?? {};
+    const params = new URLSearchParams();
+    if (from) params.set("from", from);
+    if (to) params.set("to", to);
+    const qs = params.toString() ? `?${params}` : "";
+
+    const [dashRes, sheetRes] = await Promise.all([
+      fetch(`/api/dashboard${qs}`, { cache: "no-store" }),
+      fetch("/api/sheets", { cache: "no-store" }),
+    ]);
+
+    if (dashRes.status === 401) { setUser(null); return; }
+
+    const dash = (await dashRes.json()) as {
+      ok?: boolean;
+      posts?: Array<Record<string, unknown>>;
+      sources?: Connector[];
+      history?: SyncRun[];
+      summary?: Summary;
+    };
+
+    if (dash.ok) {
+      const mapped = (dash.posts ?? []).map((p) => ({
+        id: String(p.providerPostId),
+        network: p.provider as "facebook" | "zalo",
+        page: String(p.channelName),
+        content: String(p.message ?? ""),
+        date: new Date(String(p.publishedAt)).toLocaleDateString("vi-VN"),
+        publishedAt: String(p.publishedAt),
+        likes: Number(p.likes ?? 0),
+        comments: Number(p.comments ?? 0),
+        shares: Number(p.shares ?? 0),
+        reach: Number(p.reach ?? 0),
+        impressions: Number(p.impressions ?? 0),
+        permalink: String(p.permalink ?? ""),
+      }));
+      setData({
+        posts: mapped,
+        sources: dash.sources ?? [],
+        history: dash.history ?? [],
+        summary: dash.summary ?? EMPTY_DATA.summary,
+      });
+    }
+
+    if (sheetRes.ok) {
+      const sheet = (await sheetRes.json()) as { config?: { endpoint: string; sheetName: string } | null };
+      if (sheet.config) {
+        setSheetConfig({ endpoint: sheet.config.endpoint, sheetName: sheet.config.sheetName, secret: "", connected: true });
+      }
+    }
+  }
+
+  async function syncAll(silent = false, connectorId?: number) {
+    if (!data.sources.length) {
+      setActive("Kênh dữ liệu");
+      setShowConnector(true);
+      notify("Hãy thêm kênh dữ liệu trước");
+      return;
+    }
+    setSyncing(true);
+    try {
+      const res = await fetch("/api/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ connectorId }),
+      });
+      const result = (await res.json()) as { ok?: boolean; partial?: boolean; fetchedTotal?: number; error?: string };
+      if (!res.ok && !result.partial) throw new Error(result.error ?? "Đồng bộ thất bại");
+      await loadData();
+      if (!silent)
+        notify(
+          result.partial
+            ? "Một số kênh đồng bộ lỗi. Xem chi tiết tại Kênh dữ liệu."
+            : `Đã cập nhật ${result.fetchedTotal ?? 0} bài đăng`
+        );
+    } catch (err) {
+      if (!silent) notify(err instanceof Error ? err.message : "Đồng bộ thất bại");
+    } finally {
+      setSyncing(false);
+    }
+  }
+
+  async function deleteConnector(id: number) {
+    const res = await fetch(`/api/connectors?id=${id}`, { method: "DELETE" });
+    const result = (await res.json()) as { ok?: boolean; error?: string };
+    if (!res.ok) notify(result.error ?? "Không xóa được kết nối");
+    else { notify("Đã xóa kết nối"); await loadData(); }
+  }
+
+  async function saveSheet(action: "save" | "test") {
+    setTesting(true);
+    try {
+      const res = await fetch("/api/sheets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action,
+          endpoint: sheetConfig.endpoint,
+          sheetName: sheetConfig.sheetName,
+          secret: sheetConfig.secret,
+        }),
+      });
+      const result = (await res.json()) as { ok?: boolean; error?: string; rows?: number };
+      if (!res.ok || !result.ok) throw new Error(result.error ?? "Không lưu được cấu hình");
+      setSheetConfig({ ...sheetConfig, secret: "", connected: true });
+      notify(
+        action === "test"
+          ? `Kết nối thành công, đã gửi ${result.rows ?? 0} dòng dữ liệu`
+          : "Đã lưu cấu hình Google Sheets an toàn"
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Kết nối thất bại");
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  async function pushSheets() {
+    setTesting(true);
+    try {
+      const res = await fetch("/api/sheets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "push" }),
+      });
+      const result = (await res.json()) as { ok?: boolean; error?: string; rows?: number };
+      if (!res.ok || !result.ok) throw new Error(result.error ?? "Không gửi được dữ liệu");
+      notify(`Đã đẩy ${result.rows ?? 0} bài sang Google Sheets`);
+    } catch (err) {
+      setActive("Cài đặt");
+      notify(err instanceof Error ? err.message : "Chưa cấu hình Google Sheets");
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  // ── Derived values ───────────────────────────────────────────────────────────
+
+  const facebookInteractions = useMemo(
+    () =>
+      data.posts
+        .filter((p) => p.network === "facebook")
+        .reduce((sum, p) => sum + p.likes + p.comments + p.shares, 0),
+    [data.posts]
+  );
+  const zaloInteractions = data.summary.interactions - facebookInteractions;
+  const facebookPercent = data.summary.interactions
+    ? Math.round((facebookInteractions / data.summary.interactions) * 100)
+    : 0;
+
+  // ── Render ───────────────────────────────────────────────────────────────────
+
+  if (user === undefined) {
+    return (
+      <div className="auth-loading">
+        <span className="brand-mark" aria-hidden="true"><i /><i /><i /></span>
+        <p>Đang kiểm tra phiên đăng nhập...</p>
+      </div>
+    );
+  }
+
+  if (user === null) return <LoginScreen />;
+
+  return (
+    <div className="app-shell">
+      <Sidebar
+        active={active}
+        onNav={setActive}
+        sources={data.sources}
+        user={user}
+      />
+
+      <main className="main-content" id="main-content">
+        {/* Topbar */}
+        <header className="topbar">
+          <div>
+            <p className="eyebrow">BÁO CÁO TRUYỀN THÔNG</p>
+            <h1>{active === "Tổng quan" ? "Tổng quan tương tác" : active}</h1>
+          </div>
+
+          <div className="header-actions">
+            <label className="date-filter">
+              <Icon name="calendar" size={16} />
+              <select
+                value={range}
+                onChange={(e) => setRange(e.target.value)}
+                aria-label="Chọn khoảng thời gian"
+              >
+                {Object.keys(DATE_RANGES).map((k) => (
+                  <option key={k}>{k}</option>
+                ))}
+              </select>
+            </label>
+
+            <button
+              className="sync-btn"
+              onClick={() => void syncAll(false)}
+              disabled={syncing}
+              aria-label={syncing ? "Đang đồng bộ" : "Đồng bộ dữ liệu"}
+            >
+              <span className={syncing ? "spinning" : ""}>
+                <Icon name="refresh" size={16} />
+              </span>
+              {syncing ? "Đang đồng bộ..." : "Đồng bộ dữ liệu"}
+            </button>
+          </div>
+        </header>
+
+        {/* Views */}
+        {active === "Bài đăng" ? (
+          <PostsView posts={data.posts} />
+        ) : active === "Kênh dữ liệu" ? (
+          <SourcesView
+            sources={data.sources}
+            history={data.history}
+            onAdd={() => setShowConnector(true)}
+            onSync={(id) => void syncAll(false, id)}
+            onDelete={(id) => void deleteConnector(id)}
+          />
+        ) : active === "Báo cáo" ? (
+          <ReportsView
+            posts={data.posts}
+            summary={data.summary}
+            onPush={() => void pushSheets()}
+          />
+        ) : active === "Cài đặt" ? (
+          <SettingsView
+            config={sheetConfig}
+            setConfig={setSheetConfig}
+            onSave={() => void saveSheet("save")}
+            onTest={() => void saveSheet("test")}
+            onShowCode={() => setShowCode(true)}
+            testing={testing}
+            user={user}
+          />
+        ) : (
+          /* ─── Tổng quan ──────────────────────────────────────── */
+          <>
+            {/* KPI Cards */}
+            <section className="kpi-grid" aria-label="Chỉ số tổng quan">
+              <KpiCard label="Tổng tương tác" value={data.summary.interactions} icon="users"   tone="blue" />
+              <KpiCard label="Bình luận"       value={data.summary.comments}     icon="comment" tone="cyan" />
+              <KpiCard label="Chia sẻ"         value={data.summary.shares}       icon="share"   tone="green" />
+              <KpiCard label="Bài đăng"        value={data.summary.posts}        icon="file"    tone="purple" />
+            </section>
+
+            {/* Charts */}
+            <section className="analytics-grid">
+              <article className="panel chart-panel">
+                <div className="panel-head">
+                  <div>
+                    <h2>Xu hướng tương tác</h2>
+                    <p>Tổng lượt thích, bình luận và chia sẻ theo ngày</p>
+                  </div>
+                  <div className="legend" aria-hidden="true">
+                    <span><i className="legend-fb" />Facebook</span>
+                    <span><i className="legend-zalo" />Zalo OA</span>
+                  </div>
+                </div>
+                <TrendChart posts={data.posts} />
+              </article>
+
+              <article className="panel channel-panel">
+                <div className="panel-head">
+                  <div>
+                    <h2>Phân bổ theo kênh</h2>
+                    <p>Tỷ trọng tổng tương tác</p>
+                  </div>
+                </div>
+
+                <div className="donut-row" aria-hidden="true">
+                  <div
+                    className="donut live-donut"
+                    style={{
+                      background: `conic-gradient(var(--blue) 0 ${facebookPercent}%, var(--cyan) ${facebookPercent}% 100%)`,
+                    }}
+                  >
+                    <div>
+                      <strong>{formatNumber(data.summary.interactions)}</strong>
+                      <span>Tổng tương tác</span>
+                    </div>
+                  </div>
+
+                  <div className="channel-legend">
+                    <div>
+                      <i className="fb-bg" />
+                      <span>
+                        <b>Facebook</b>
+                        <strong>{facebookPercent}%</strong>
+                        <small>{formatNumber(facebookInteractions)} tương tác</small>
+                      </span>
+                    </div>
+                    <div>
+                      <i className="zalo-bg" />
+                      <span>
+                        <b>Zalo OA</b>
+                        <strong>{100 - facebookPercent}%</strong>
+                        <small>{formatNumber(zaloInteractions)} tương tác</small>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="insight">
+                  <span aria-hidden="true">↗</span>
+                  <p>
+                    <strong>
+                      {data.sources.length
+                        ? `${data.sources.length} kênh đang được quản lý`
+                        : "Chưa có dữ liệu"}
+                    </strong>
+                    <br />
+                    {data.sources.length
+                      ? `Tổng tiếp cận ${formatNumber(data.summary.reach)}.`
+                      : "Kết nối Facebook Page hoặc Zalo OA để bắt đầu."}
+                  </p>
+                </div>
+              </article>
+            </section>
+
+            {/* Top Posts */}
+            <section className="panel posts-panel">
+              <div className="panel-head">
+                <div>
+                  <h2>Top bài đăng</h2>
+                  <p>Các nội dung có hiệu quả tốt nhất</p>
+                </div>
+                <button className="text-btn" onClick={() => setActive("Bài đăng")}>
+                  Xem tất cả →
+                </button>
+              </div>
+
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Kênh</th>
+                      <th>Nội dung bài đăng</th>
+                      <th>Lượt thích</th>
+                      <th>Bình luận</th>
+                      <th>Chia sẻ</th>
+                      <th>Tổng tương tác</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[...data.posts]
+                      .sort(
+                        (a, b) =>
+                          (b.likes + b.comments + b.shares) -
+                          (a.likes + a.comments + a.shares)
+                      )
+                      .slice(0, 5)
+                      .map((post) => (
+                        <tr key={`${post.network}-${post.id}`}>
+                          <td>
+                            <div className="page-cell">
+                              <i className={`network-logo ${post.network}`} aria-hidden="true">
+                                {post.network === "facebook" ? "f" : "Z"}
+                              </i>
+                              <span>
+                                <strong>{post.page}</strong>
+                                <small>
+                                  <NetworkBadge network={post.network} />
+                                </small>
+                              </span>
+                            </div>
+                          </td>
+                          <td>
+                            <p className="post-copy">{post.content}</p>
+                          </td>
+                          <td>{formatNumber(post.likes)}</td>
+                          <td>{formatNumber(post.comments)}</td>
+                          <td>{formatNumber(post.shares)}</td>
+                          <td>
+                            <strong>
+                              {formatNumber(post.likes + post.comments + post.shares)}
+                            </strong>
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {!data.posts.length && (
+                <div className="empty-state">
+                  <strong>Chưa có dữ liệu thực tế.</strong>
+                  <br />
+                  <button
+                    className="text-btn"
+                    onClick={() => {
+                      setActive("Kênh dữ liệu");
+                      setShowConnector(true);
+                    }}
+                  >
+                    Thêm kết nối API đầu tiên →
+                  </button>
+                </div>
+              )}
+            </section>
+          </>
+        )}
+      </main>
+
+      {/* Toast */}
+      {toast && <Toast message={toast} onDismiss={() => setToast("")} />}
+
+      {/* Modals */}
+      {showConnector && (
+        <ConnectorModal
+          onClose={() => setShowConnector(false)}
+          onSaved={() => {
+            setShowConnector(false);
+            notify("Đã kết nối nguồn dữ liệu");
+            void loadData();
+          }}
+        />
+      )}
+      {showCode && (
+        <CodeModal onClose={() => setShowCode(false)} onToast={notify} />
+      )}
+    </div>
+  );
 }
